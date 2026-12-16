@@ -1,0 +1,12 @@
+data/*
+!data/split_eye.csv
+!data/.gitkeep
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+*.pt
+*.pth
+*.npy
+*.npz
+kaggle.json
