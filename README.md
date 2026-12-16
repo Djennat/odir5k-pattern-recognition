@@ -11,10 +11,9 @@ Pipeline complet de reconnaissance de formes : descripteurs classiques, représe
 2. [Données et prétraitement](#2-données-et-prétraitement)
 3. [Résultats expérimentaux](#3-résultats-expérimentaux)
 4. [Protocole expérimental](#4-protocole-expérimental)
-5. [Architecture du dépôt](#5-architecture-du-dépôt)
-6. [Reproduire les expériences](#6-reproduire-les-expériences)
-7. [Limites](#7-limites)
-8. [Références](#8-références)
+5. [Reproduire les expériences](#5-reproduire-les-expériences)
+6. [Limites](#6-limites)
+7. [Références](#7-références)
 
 ---
 
@@ -75,21 +74,31 @@ L'objectif est de classer automatiquement une photographie de fond d'œil parmi 
 
 ---
 
-## 5. Architecture du dépôt
+## 5. Reproduire les expériences
 
-```text
-├── src/             # Code réutilisable (data, preprocess, features, baseline, embeddings,
-│                    #   ensembles, retrieval, decision, evaluate)
-├── notebooks/
-│   ├── A_classification_kaggle.ipynb   # Split, prétraitement, baseline, embeddings, sonde linéaire
-│   ├── B_ensembles_cbir_kaggle.ipynb   # Bagging/OOB, XGBoost, stacking, CBIR, analyse d'erreurs
-│   └── D_finetuning_kaggle.ipynb       # Fine-tuning, ensemble final, réglage du seuil
-├── scripts/
-│   ├── D_suite_rappel_et_graines.py    # Table sensibilité / spécificité et stabilité aux graines
-│   └── verifier_fichiers.py            # Vérification de l'intégrité des fichiers et artefacts
-├── tests/           # Tests unitaires (découpage, métriques, étiquettes par œil, réglage des biais)
-├── configs/         # Fichiers de configuration et hyperparamètres
-├── data/
-│   └── split_eye.csv                   # Seul fichier de données versionné
-├── results/         # Résultats expérimentaux synthétiques (CSV)
-└── report/          # Rapport technique (.docx) et diapositives de soutenance (.pptx)
+### Sur Kaggle (recommandé)
+1. Importer le notebook dans Kaggle.
+2. Ajouter le jeu de données **ODIR-5K** via **Add Input**, puis activer l'accélérateur **GPU** et l'accès **Internet**.
+3. Exécuter les cellules du notebook de haut en bas (découpage, prétraitement, extraction de descripteurs/embeddings, entraînement et évaluation des modèles, ensembles, CBIR, fine-tuning, calibrage du seuil et analyse d'erreurs).
+
+### En local (tests et développement)
+```bash
+pip install -r requirements.txt
+python -m pytest tests
+```
+## Limites
+
+* **Évaluation et reproductibilité :** Un seul découpage train/validation/test (`4 101` / `804` / `989` images) et une seule graine aléatoire principale (`42`), sans validation croisée répétée sur plusieurs découpages indépendants.
+* **Données et étiquetage :** Reconstruction des étiquettes par œil à partir des mots-clés diagnostiques (`96,8 %` d'accord avec les étiquettes officielles au niveau patient) et exclusion des yeux multi-pathologies (`497` yeux écartés), ce qui simplifie la classification mono-étiquette mais ne couvre pas les co-occurrences de pathologies sur un même œil.
+* **Déséquilibre des classes :** Forte prédominance de certaines classes (`N` et `D`) et très faible effectif sur d'autres catégories, en particulier l'hypertension (**104 images au total**, dont **13 images** dans le jeu de test), rendant les métriques par classe sensibles aux variations d'échantillonnage.
+* **Résolution et modélisation :** Images normalisées à `224 × 224` pixels ; utilisation de représentations pré-entraînées sur des images naturelles (`ResNet50`, `DINO` / `DINOv2`) plutôt que d'un pré-entraînement auto-supervisé dédié aux fonds d'œil ; absence de validation clinique.
+
+## Références
+
+* **ODIR-2019 / ODIR-5K :** Peking University International Competition on Ocular Disease Intelligent Recognition (Université de Pékin) ; jeu de données Kaggle `andrewmvd/ocular-disease-recognition-odir5k`.
+* **DINO :** Caron, M., Touvron, H., Misra, I., Jégou, H., Mairal, J., Bojanowski, P., & Joulin, A. *Emerging Properties in Self-Supervised Vision Transformers*, ICCV 2021.
+* **DINOv2 :** Oquab, M., et al. *DINOv2: Learning Robust Visual Features without Supervision*, TMLR 2024.
+* **ResNet :** He, K., Zhang, X., Ren, S., & Sun, J. *Deep Residual Learning for Image Recognition*, CVPR 2016.
+* **Vision Transformer :** Dosovitskiy, A., et al. *An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale*, ICLR 2021.
+* **Cours et projet :** Touazi, F., *Reconnaissance de Formes* (Master 2 I2A, Université M'hamed Bougara de Boumerdès — UMBB) ; cahier des charges `Projet_RFVI_EN-2.pdf`.
+* **Prépublications complémentaires :** `arXiv:2611.39106`, `arXiv:2512.10608`, `arXiv:2610.20671`, `arXiv:2207.07918` (détails complets dans le rapport).
