@@ -1,6 +1,6 @@
 Classification de maladies oculaires sur fonds d'œil (ODIR-5K)
 
-Projet du module Reconnaissance de Formes, Master 2 I2A, UMBB (Dr. Touazi Fayçal).
+Projet du module Reconnaissance de Formes, Master 2 I2A, UMBB .
 
 Pipeline complet : descripteurs classiques, représentations apprises (ResNet50, DINO), ensembles (bagging avec OOB, XGBoost, stacking hors-pli), recherche d'images (CBIR), fine-tuning, réglage du seuil de décision, évaluation avec intervalles de confiance et analyse d'erreurs.
 
