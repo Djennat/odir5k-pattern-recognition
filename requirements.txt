@@ -1,0 +1,17 @@
+numpy
+pandas
+scikit-learn
+scipy
+matplotlib
+seaborn
+opencv-python-headless
+tqdm
+pyyaml
+openpyxl
+torch
+torchvision
+xgboost
+umap-learn
+grad-cam
+gradio
+tensorboard
