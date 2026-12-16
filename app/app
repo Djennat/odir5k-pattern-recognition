@@ -1,0 +1,269 @@
+import os
+import cv2
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+st.set_page_config(
+    page_title="ODIR-5K — Reconnaissance de Formes (Master 2 I2A)",
+    page_icon="👁️",
+    layout="wide",
+)
+
+CLASSES = ["N", "D", "G", "C", "A", "H", "M", "O"]
+CLASS_NAMES = {
+    "N": "Normal",
+    "D": "Diabète",
+    "G": "Glaucome",
+    "C": "Cataracte",
+    "A": "DMLA",
+    "H": "Hypertension",
+    "M": "Myopie",
+    "O": "Autres",
+}
+
+SPLIT_COUNTS = pd.DataFrame(
+    {
+        "Classe": [f"{c} — {CLASS_NAMES[c]}" for c in CLASSES],
+        "Train": [1952, 953, 150, 173, 180, 81, 169, 443],
+        "Val": [390, 203, 26, 39, 27, 10, 26, 83],
+        "Test": [476, 233, 42, 51, 30, 13, 32, 112],
+        "Total": [2818, 1389, 218, 263, 237, 104, 227, 638],
+    }
+)
+
+BENCHMARK_RESULTS = pd.DataFrame(
+    [
+        {
+            "Méthode": "Descripteurs classiques + SVM",
+            "Famille": "Baseline classique",
+            "F1 macro (test)": 0.385,
+            "IC 95% bas": 0.347,
+            "IC 95% haut": 0.416,
+            "AUC macro": 0.777,
+            "Notes": "HSV, LAB, LBP, GLCM, HOG",
+        },
+        {
+            "Méthode": "ResNet50 gelé + sonde linéaire",
+            "Famille": "Embeddings gelés",
+            "F1 macro (test)": 0.414,
+            "IC 95% bas": 0.378,
+            "IC 95% haut": 0.445,
+            "AUC macro": 0.774,
+            "Notes": "2048 dim, régression logistique",
+        },
+        {
+            "Méthode": "Stacking (5 modèles)",
+            "Famille": "Ensembles (gelés)",
+            "F1 macro (test)": 0.447,
+            "IC 95% bas": 0.415,
+            "IC 95% haut": 0.476,
+            "AUC macro": 0.840,
+            "Notes": "Pas de gain significatif vs DINO LP",
+        },
+        {
+            "Méthode": "DINO ViT-S gelé + sonde linéaire",
+            "Famille": "Embeddings gelés",
+            "F1 macro (test)": 0.460,
+            "IC 95% bas": 0.426,
+            "IC 95% haut": 0.491,
+            "AUC macro": 0.828,
+            "Notes": "384 dim, auto-supervisé",
+        },
+        {
+            "Méthode": "ResNet50 fine-tuné",
+            "Famille": "Fine-tuning",
+            "F1 macro (test)": 0.572,
+            "IC 95% bas": 0.525,
+            "IC 95% haut": 0.612,
+            "AUC macro": 0.861,
+            "Notes": "Entraînement supervisé de bout en bout",
+        },
+        {
+            "Méthode": "DINO ViT-S fine-tuné",
+            "Famille": "Fine-tuning",
+            "F1 macro (test)": 0.572,
+            "IC 95% bas": 0.534,
+            "IC 95% haut": 0.608,
+            "AUC macro": 0.873,
+            "Notes": "Entraînement supervisé de bout en bout",
+        },
+        {
+            "Méthode": "Ensemble des deux fine-tunés",
+            "Famille": "Ensemble final",
+            "F1 macro (test)": 0.617,
+            "IC 95% bas": 0.572,
+            "IC 95% haut": 0.655,
+            "AUC macro": 0.887,
+            "Notes": "Accuracy = 0.679, Kappa = 0.507",
+        },
+    ]
+)
+
+CBIR_SUMMARY = pd.DataFrame(
+    [
+        {"Représentation": "Hasard (attendu)", "Métrique": "P@10", "Score": 0.304},
+        {"Représentation": "Descripteurs classiques", "Métrique": "P@10", "Score": 0.382},
+        {"Représentation": "ResNet50 (cosinus)", "Métrique": "P@10", "Score": 0.412},
+        {"Représentation": "DINO ViT-S (3 distances)", "Métrique": "P@10", "Score": 0.460},
+        {"Représentation": "DINO Mahalanobis (blanchiment)", "Métrique": "macro P@10", "Score": 0.290},
+        {"Représentation": "Référence hors blanchiment", "Métrique": "macro P@10", "Score": 0.365},
+    ]
+)
+
+THRESHOLD_SWEEP = pd.DataFrame(
+    {
+        "Cible sensibilité (val)": ["Brut (sans réglage)", "Cible 0.70", "Cible 0.80", "Cible 0.85", "Cible 0.90"],
+        "Sensibilité (test)": [0.598, 0.737, 0.795, 0.836, 0.893],
+        "Spécificité (test)": [0.870, 0.690, 0.570, 0.460, 0.360],
+        "F1 macro (test)": [0.617, 0.615, 0.598, 0.580, 0.560],
+    }
+)
+
+CM_ENSEMBLE = np.array(
+    [
+        [0.87, 0.05, 0.03, 0.01, 0.00, 0.01, 0.01, 0.02],
+        [0.50, 0.41, 0.00, 0.00, 0.00, 0.01, 0.00, 0.06],
+        [0.48, 0.00, 0.52, 0.00, 0.00, 0.00, 0.00, 0.00],
+        [0.10, 0.00, 0.00, 0.84, 0.00, 0.02, 0.00, 0.04],
+        [0.17, 0.03, 0.00, 0.00, 0.60, 0.07, 0.00, 0.13],
+        [0.46, 0.31, 0.00, 0.00, 0.00, 0.23, 0.00, 0.00],
+        [0.03, 0.00, 0.00, 0.00, 0.00, 0.00, 0.97, 0.00],
+        [0.46, 0.04, 0.00, 0.04, 0.04, 0.03, 0.00, 0.39],
+    ]
+)
+
+
+def preprocess_fundus_bgr(img_bgr: np.ndarray, size: int = 224, black_thresh: int = 7, clip_limit: float = 3.0) -> np.ndarray:
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    mask = gray > black_thresh
+    if np.any(mask):
+        img_bgr = img_bgr[np.ix_(mask.any(axis=1), mask.any(axis=0))]
+    resized = cv2.resize(img_bgr, (size, size), interpolation=cv2.INTER_AREA)
+    lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
+    l_chan, a_chan, b_chan = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=(8, 8))
+    l_eq = clahe.apply(l_chan)
+    return cv2.cvtColor(cv2.merge((l_eq, a_chan, b_chan)), cv2.COLOR_LAB2BGR)
+
+
+def compute_handcrafted_vector(img_bgr: np.ndarray, size: int = 128) -> np.ndarray:
+    img = cv2.resize(img_bgr, (size, size))
+    feats = []
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    for ch, rng in enumerate([(0, 180), (0, 256), (0, 256)]):
+        h = cv2.calcHist([hsv], [ch], None, [16], list(rng)).ravel().astype(np.float32)
+        feats.append(h / (h.sum() + 1e-8))
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
+    feats.append(lab.mean(axis=0))
+    feats.append(lab.std(axis=0))
+    green = img[:, :, 1].astype(np.float32)
+    feats.append(np.array([green.mean(), green.std(), np.percentile(green, 25), np.percentile(green, 75)], dtype=np.float32))
+    return np.concatenate(feats)
+
+
+st.title("👁️ ODIR-5K — Classification & CBIR sur Fonds d'Œil")
+st.caption("Projet Reconnaissance de Formes — Master 2 I2A, UMBB • Encadrement : Dr. Touazi Fayçal • Groupe 13")
+
+with st.sidebar:
+    st.header("Paramètres de démonstration")
+    clip_limit = st.slider("CLAHE clipLimit (canal L)", min_value=1.0, max_value=6.0, value=3.0, step=0.5)
+    black_thresh = st.slider("Seuil recadrage bords noirs", min_value=1, max_value=25, value=7, step=1)
+    st.markdown("---")
+    st.subheader("Sources CSV optionnelles")
+    results_upload = st.file_uploader("Charger results_eye.csv / results_eye_B.csv", type=["csv"])
+    cbir_upload = st.file_uploader("Charger cbir_results.csv", type=["csv"])
+
+tab_overview, tab_prep, tab_results, tab_errors, tab_cbir = st.tabs(
+    [
+        "1. Données & Découpage",
+        "2. Prétraitement Interactif",
+        "3. Résultats & Ensembles",
+        "4. Erreurs & Seuil (Classe N)",
+        "5. CBIR (Similarité)",
+    ]
+)
+
+with tab_overview:
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Images retenues", "5 894", "sur 6 392 lignes CSV")
+    c2.metric("Patients uniques", "3 204", "96,8% accord mots-clés")
+    c3.metric("Split Train / Val / Test", "4 101 / 804 / 989", "Stratifié par patient")
+    c4.metric("Meilleur F1 macro (test)", "0,617", "AUC 0,887 • IC [0,572–0,655]")
+
+    st.markdown("### Répartition des images par classe et par split")
+    st.dataframe(SPLIT_COUNTS, use_container_width=True, hide_index=True)
+    st.bar_chart(SPLIT_COUNTS.set_index("Classe")[["Train", "Val", "Test"]])
+
+    with st.expander("Notes méthodologiques clés (prévention des fuites & limites)"):
+        st.write(
+            "- **Étiquettes par œil :** Reconstruites depuis les mots-clés diagnostiques (`_left` / `_right`) plutôt que d'utiliser uniquement les étiquettes patient ; 497 yeux multi-pathologies sont écartés pour la tâche mono-étiquette à 8 classes.\n"
+            "- **Sans fuite :** `StratifiedGroupKFold` groupé par `patient_id` (`seed=42`) garantit qu'un même patient n'apparaît jamais dans plusieurs splits.\n"
+            "- **Limites :** Découpage unique, résolution `224 × 224`, déséquilibre marqué (ex. `H` — Hypertension : 13 images en test), absence de validation clinique et de cartes Grad-CAM."
+        )
+
+with tab_prep:
+    st.markdown("### Test interactif de prétraitement (Auto-crop + CLAHE sur canal L)")
+    uploaded_img = st.file_uploader("Importer une image de fond d'œil (.jpg, .jpeg, .png)", type=["jpg", "jpeg", "png"])
+
+    if uploaded_img is not None:
+        file_bytes = np.asarray(bytearray(uploaded_img.read()), dtype=np.uint8)
+        raw_bgr = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+    else:
+        # Image synthétique de fond d'œil pour démonstration hors ligne
+        yy, xx = np.mgrid[0:300, 0:360].astype(np.float32)
+        cy, cx, rad = 150.0, 180.0, 125.0
+        dist = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+        mask_disk = dist <= rad
+        red = np.clip(170 * (1.0 - 0.35 * (dist / rad)) + 15 * np.sin(xx / 14.0), 0, 255)
+        green = np.clip(95 * (1.0 - 0.45 * (dist / rad)) + 10 * np.cos(yy / 16.0), 0, 255)
+        blue = np.clip(45 * (1.0 - 0.50 * (dist / rad)), 0, 255)
+        synth_rgb = np.stack([red, green, blue], axis=-1) * mask_disk[..., None]
+        raw_bgr = cv2.cvtColor(synth_rgb.astype(np.uint8), cv2.COLOR_RGB2BGR)
+        st.info("Aucune image importée : aperçu sur une image rétinienne synthétique avec bordures noires.")
+
+    proc_bgr = preprocess_fundus_bgr(raw_bgr, size=224, black_thresh=black_thresh, clip_limit=clip_limit)
+    col_before, col_after = st.columns(2)
+    with col_before:
+        st.image(cv2.cvtColor(raw_bgr, cv2.COLOR_BGR2RGB), caption=f"Avant prétraitement ({raw_bgr.shape[1]}×{raw_bgr.shape[0]})", use_container_width=True)
+    with col_after:
+        st.image(cv2.cvtColor(proc_bgr, cv2.COLOR_BGR2RGB), caption="Après recadrage + CLAHE LAB (224×224)", use_container_width=True)
+
+    hc_vec = compute_handcrafted_vector(proc_bgr, size=128)
+    st.markdown(f"**Aperçu descripteurs classiques extraits :** vecteur de dimension `{hc_vec.shape[0]}` (moyenne={hc_vec.mean():.4f}, écart-type={hc_vec.std():.4f}).")
+
+with tab_results:
+    st.markdown("### Comparaison des modèles sur le jeu de test (989 images)")
+    if results_upload is not None:
+        df_res = pd.read_csv(results_upload)
+        st.dataframe(df_res, use_container_width=True, hide_index=True)
+    else:
+        st.dataframe(BENCHMARK_RESULTS, use_container_width=True, hide_index=True)
+        chart_df = BENCHMARK_RESULTS.set_index("Méthode")[["F1 macro (test)", "AUC macro"]]
+        st.bar_chart(chart_df)
+
+    st.success(
+        "Point clé pour la soutenance : sur caractéristiques figées, DINO ViT-S (0,460) dépasse ResNet50 (0,414) et la baseline classique (0,385), "
+        "mais les ensembles sur caractéristiques gelées n'apportent pas de gain significatif. Le fine-tuning + ensemble atteint **0,617** de F1 macro et **0,887** d'AUC macro."
+    )
+
+with tab_errors:
+    st.markdown("### Matrice de confusion normalisée — Ensemble final (test)")
+    cm_df = pd.DataFrame(CM_ENSEMBLE, index=CLASSES, columns=CLASSES)
+    st.dataframe(cm_df.style.format("{:.2f}"), use_container_width=True)
+
+    st.markdown("### Réglage du biais de la classe N (compromis sensibilité / spécificité)")
+    st.dataframe(THRESHOLD_SWEEP, use_container_width=True, hide_index=True)
+    st.line_chart(THRESHOLD_SWEEP.set_index("Cible sensibilité (val)")[["Sensibilité (test)", "Spécificité (test)", "F1 macro (test)"]])
+
+with tab_cbir:
+    st.markdown("### Recherche d'images par le contenu (CBIR)")
+    if cbir_upload is not None:
+        st.dataframe(pd.read_csv(cbir_upload), use_container_width=True, hide_index=True)
+    else:
+        st.dataframe(CBIR_SUMMARY, use_container_width=True, hide_index=True)
+        st.bar_chart(CBIR_SUMMARY.set_index("Représentation")["Score"])
+
+    st.write(
+        "La représentation DINO atteint environ **0,46** en `P@10` (contre **0,304** au hasard), mais la similarité visuelle reflète souvent l'apparence globale (couleur, contraste, cadrage) plutôt que la pathologie exacte."
+    )
